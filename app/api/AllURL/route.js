@@ -1,6 +1,7 @@
 const puppeteer = require("puppeteer");
 import { NextResponse, Request } from "next/server";
 import { extractTablesAndAppendix } from "../../lib/lawAppendix";
+import { removeFootnotesInPage } from "../../lib/lawFootnotes";
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
@@ -20,6 +21,10 @@ async function eachRun(url) {
   await page.goto(url, { waitUntil: "load" });
 
   let source = await page.content({ waitUntil: "domcontentloaded" });
+
+  // Chú thích VBHN (số <sup> + đoạn "Điểm này được sửa đổi…"): xoá trước mọi
+  // bước đọc text (lib/lawFootnotes.js).
+  await page.evaluate(removeFootnotesInPage);
 
   // Phụ lục sau chữ ký (bỏ biểu mẫu) + bảng trong nội dung: thay bảng bằng các
   // dòng text có tiền tố, lấy cấu trúc riêng (lib/lawAppendix.js, lib/lawTables.js).
