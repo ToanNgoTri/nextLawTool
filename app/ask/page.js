@@ -9,28 +9,23 @@ export default function Home() {
   const [streaming, setStreaming] = useState(false); // đang nhận tokens
   const bottomRef = useRef(null);
 
-  // Auto scroll xuống cuối
+  // Auto scroll xuống cuối. Khi đang stream phải cuộn TỨC THÌ: "smooth" bị huỷ
+  // rồi chạy lại mỗi lần chữ về nên khung nhìn tụt lại sau, càng về cuối càng
+  // trễ (trông như đoạn cuối hiện chậm). Chỉ cuộn mượt khi có tin nhắn mới.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    bottomRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth" });
+  }, [messages, streaming]);
 
+  // Embed qua server (/api/embedtext: Worker law-embed -> OpenRouter dự phòng).
   async function embed(text) {
-    // const res = await fetch("https://ollama.pixelplaces.net/api/embed", {
-    //   method: "POST",
-    //   headers: { "Content-Type": "application/json" },
-    //   body: JSON.stringify({ model: "bge-m3", input: text }),
-    // });
-    // const data = await res.json();
-    // return data.embeddings[0];
-
-
-      const res = await fetch("http://localhost:11434/api/embeddings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "bge-m3", prompt: text }),
-  });
-  const data = await res.json();
-  return data.embedding;
+    const res = await fetch("/api/embedtext", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.embedding) throw new Error(data.error || "Embed lỗi");
+    return data.embedding;
   }
 
   async function askAI() {
@@ -80,6 +75,27 @@ export default function Home() {
       const decoder = new TextDecoder();
       let buffer = "";
 
+      // Gom token rồi vẽ MỖI KHUNG HÌNH MỘT LẦN thay vì setState cho từng token
+      // (server đẩy ~2000 ký tự/giây = hàng trăm lần vẽ lại mỗi giây).
+      let pending = "";
+      let rafId = 0;
+      const flush = () => {
+        rafId = 0;
+        if (!pending) return;
+        const chunk = pending;
+        pending = "";
+        setMessages((prev) => {
+          const updated = [...prev];
+          const last = updated[updated.length - 1];
+          updated[updated.length - 1] = { ...last, content: last.content + chunk };
+          return updated;
+        });
+      };
+      const appendToken = (token) => {
+        pending += token;
+        if (!rafId) rafId = requestAnimationFrame(flush);
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -96,20 +112,13 @@ export default function Home() {
           try {
             const json = JSON.parse(raw);
             const token = json.choices?.[0]?.delta?.content;
-            if (token) {
-              // Append token vào message cuối
-              setMessages((prev) => {
-                const updated = [...prev];
-                updated[updated.length - 1] = {
-                  role: "assistant",
-                  content: updated[updated.length - 1].content + token,
-                };
-                return updated;
-              });
-            }
+            if (token) appendToken(token);
           } catch (_) {}
         }
       }
+      // Vẽ nốt phần còn trong bộ đệm trước khi tắt trạng thái streaming.
+      if (rafId) cancelAnimationFrame(rafId);
+      flush();
     } catch (error) {
       setMessages((prev) => [
         ...prev,

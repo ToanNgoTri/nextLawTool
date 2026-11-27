@@ -46,66 +46,8 @@ async function findRelevantDocs(queryEmbedding) {
   }));
 }
 
-// const MODELS = [
-//   "google/gemma-4-31b-it:free",
-//   "google/gemma-4-26b-a4b-it:free",
-//   "qwen/qwen3-next-80b-a3b-instruct:free",
-//   "qwen/qwen3-coder:free",
-//   "meta-llama/llama-3.3-70b-instruct:free",
-//   "meta-llama/llama-3.2-3b-instruct:free",
-//   // "qwen/qwen3-embedding-8b"
-// ];
-
-
-// async function callLLMWithFallback(systemPrompt, messages) {
-//   for (const model of MODELS) {
-//     console.log(`Thử model: ${model}`);
-
-//     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-//       method: "POST",
-//       headers: {
-//         Authorization: `Bearer ${process.env.OPENROUTER_API_KEY_SELF_USE}`,
-//         "Content-Type": "application/json",
-//       },
-//       body: JSON.stringify({
-//         model,
-//         stream: true,
-//         temperature: 0.2,
-//         max_tokens: 500,
-//         messages: [{ role: "system", content: systemPrompt }, ...messages],
-//       }),
-//     });
-
-//     if (res.status === 429) {
-//       const errText = await res.text().catch(() => "");
-//       console.warn(
-//         `Model ${model} bị rate limit (429), thử model tiếp theo...`,
-//         errText,
-//       );
-//       continue;
-//     }
-
-//     if (!res.ok || !res.body) {
-//       const errText = await res.text().catch(() => "(không đọc được body)");
-//       console.error(`Model ${model} lỗi - status: ${res.status}`, errText);
-//       // Lỗi khác 429 thì throw luôn, không fallback
-//       throw Object.assign(new Error("Lỗi gọi LLM"), {
-//         status: res.status,
-//         detail: errText,
-//       });
-//     }
-
-//     console.log(`Dùng model: ${model}`);
-//     return res;
-//   }
-
-//   throw Object.assign(new Error("Tất cả model đều bị rate limit"), {
-//     status: 429,
-//     detail: "Vui lòng thử lại sau ít phút.",
-//   });
-// }
-
-
+// LLM: qwen qua OpenRouter là chính, NVIDIA dự phòng. (Embed KHÔNG dùng OpenRouter
+// — xem app/lib/embed.js.) Key trong .env.local: OPENROUTER_API_KEY_SELF_USE, NVIDIA_API_KEY.
 const PROVIDERS = {
   openrouter: {
     url: "https://openrouter.ai/api/v1/chat/completions",
@@ -113,24 +55,24 @@ const PROVIDERS = {
       Authorization: `Bearer ${process.env.OPENROUTER_API_KEY_SELF_USE}`,
       "Content-Type": "application/json",
     }),
+    // qwen3.8 là model reasoning: tắt phần nghĩ để chữ trả lời ra ngay và
+    // không bị phần nghĩ ăn hết max_tokens (giống lawMachine askLawAI).
+    extraBody: { reasoning: { enabled: false } },
   },
   nvidia: {
     url: "https://integrate.api.nvidia.com/v1/chat/completions",
     headers: () => ({
-      Authorization: `Bearer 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`,
+      Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
       "Content-Type": "application/json",
     }),
   },
 };
 
+// NVIDIA: qwen/qwen3.5-122b-a10b đã EOL 20/07/2026 (HTTP 410). Đã thử 11/2026: mistral-large-4
+// và nemotron-3.5-super chỉ trả reasoning_content (content null), kimi-k3.1 quá 60s.
 const MODELS = [
-  { provider: "openrouter", model: "google/gemma-4-31b-it:free" },
-  { provider: "openrouter", model: "google/gemma-4-26b-a4b-it:free" },
-  { provider: "openrouter", model: "qwen/qwen3-next-80b-a3b-instruct:free" },
-  { provider: "openrouter", model: "qwen/qwen3-coder:free" },
-  { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct:free" },
-  { provider: "openrouter", model: "meta-llama/llama-3.2-3b-instruct:free" },
-  { provider: "nvidia", model: "qwen/qwen3.5-122b-a10b" },
+  { provider: "openrouter", model: "qwen/qwen3.8-27b" },
+  { provider: "nvidia", model: "nvidia/nemotron-3-ultra-550b-a55b" },
 ];
 
 async function callLLMWithFallback(systemPrompt, messages) {
@@ -147,8 +89,9 @@ async function callLLMWithFallback(systemPrompt, messages) {
           model,
           stream: true,
           temperature: 0.2,
-          max_tokens: 500,
+          max_tokens: 4096, // 500 bị cắt ngang câu trả lời (finish_reason length)
           messages: [{ role: "system", content: systemPrompt }, ...messages],
+          ...(cfg.extraBody || {}),
         }),
       });
     } catch (networkErr) {
@@ -169,9 +112,10 @@ async function callLLMWithFallback(systemPrompt, messages) {
     }
 
     if (!res.ok || !res.body) {
+      // 402 hết credit, 404/410 model bị gỡ, 5xx quá tải... -> thử model kế tiếp.
       const errText = await res.text().catch(() => "(không đọc được body)");
-      console.error(`Model ${provider}/${model} lỗi - status: ${res.status}`, errText);
-      throw Object.assign(new Error("Lỗi gọi LLM"), { status: res.status, detail: errText });
+      console.error(`Model ${provider}/${model} lỗi - status: ${res.status}, thử tiếp`, errText);
+      continue;
     }
 
     console.log(`Dùng model: ${provider}/${model}`);

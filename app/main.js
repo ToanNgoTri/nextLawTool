@@ -1,3 +1,4 @@
+import { embedText } from "./lib/embed";
 import { pruneTables, stripTableMarks } from "./lib/lawTables";
 import {
   APPENDIX_MARK,
@@ -1929,28 +1930,8 @@ export function extractChunksFromLaw(law) {
 }
 
 // ─── Embed ────────────────────────────────────────────────────────────────────
-async function embedText(text) {
-  // const res = await fetch("http://localhost:11434/api/embeddings", {
-  //   method: "POST",
-  //   headers: { "Content-Type": "application/json" },
-  //   body: JSON.stringify({ model: "bge-m3", prompt: text }),
-  // });
-  //   if (!res.ok) throw new Error(await res.text());
-  // const data = await res.json();
-
-  // return data.embedding;
-
-  const res = await fetch("https://ollama.pixelplaces.net/api/embed", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "bge-m3", input: text }),
-  });
-  if (!res.ok) throw new Error(await res.text());
-  const data = await res.json();
-  return data.embeddings[0];
-
-  // console.log("Embedding result:", data);
-}
+// Worker law-embed -> OpenRouter dự phòng (app/lib/embed.js). processAllLaws chỉ
+// chạy trong route /api/embedlaw (server) nên đọc được key trong .env.local.
 
 // ─── processAllLaws — trả về mảng chunks đã embed, không ghi DB ───────────────
 let isRunning = false;
