@@ -1,10 +1,10 @@
 // app/api/ask/route.js
-import { getChunksCollection, VECTOR_INDEX, VECTOR_FIELD } from "../../lib/mongoRag";
+import { getChunksSearchCollection, VECTOR_INDEX, VECTOR_FIELD } from "../../lib/mongoRag";
 
 const TOP_K = 5;
 
 async function findRelevantDocs(queryEmbedding) {
-  const collection = await getChunksCollection();
+  const collection = await getChunksSearchCollection();
 
   // Vector search bằng Atlas/Mongo $vectorSearch (cosine, index sẵn có).
   // numCandidates nên lớn hơn limit nhiều lần để tăng độ chính xác (recall).
