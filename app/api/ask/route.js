@@ -46,9 +46,24 @@ async function findRelevantDocs(queryEmbedding) {
   }));
 }
 
-// LLM: qwen qua OpenRouter là chính, NVIDIA dự phòng. (Embed KHÔNG dùng OpenRouter
-// — xem app/lib/embed.js.) Key trong .env.local: OPENROUTER_API_KEY_SELF_USE, NVIDIA_API_KEY.
+// LLM: Workers AI (Worker law-embed, miễn phí trong hạn mức ngày) trước, rồi qwen qua OpenRouter,
+// NVIDIA dự phòng. (Embed KHÔNG dùng OpenRouter — xem app/lib/embed.js.)
+// Key trong .env.local: EMBED_KEY (x-key Worker), OPENROUTER_API_KEY_SELF_USE, NVIDIA_API_KEY.
+// Worker chỉ cho LLM dùng ~5.000 neuron/ngày (chừa phần còn lại cho embedding); vượt mức trả 429
+// -> vòng lặp bên dưới tự sang OpenRouter.
+const WORKER_CHAT_URL = (
+  process.env.EMBED_URL || "https://law-embed.lawmachine.workers.dev/api/embed"
+).replace(/\/api\/embed\/?$/, "/v1/chat/completions");
+
 const PROVIDERS = {
+  worker: {
+    url: WORKER_CHAT_URL,
+    headers: () => ({
+      "x-key": process.env.EMBED_KEY || "",
+      "Content-Type": "application/json",
+    }),
+    // Worker tự tắt phần "nghĩ" (chat_template_kwargs.enable_thinking=false).
+  },
   openrouter: {
     url: "https://openrouter.ai/api/v1/chat/completions",
     headers: () => ({
@@ -71,6 +86,7 @@ const PROVIDERS = {
 // NVIDIA: qwen/qwen3.5-122b-a10b đã EOL 20/07/2026 (HTTP 410). Đã thử 11/2026: mistral-large-4
 // và nemotron-3.5-super chỉ trả reasoning_content (content null), kimi-k3.1 quá 60s.
 const MODELS = [
+  { provider: "worker", model: "@cf/google/gemma-4-26b-a4b-it" },
   { provider: "openrouter", model: "qwen/qwen3.8-27b" },
   { provider: "nvidia", model: "nvidia/nemotron-3-ultra-550b-a55b" },
 ];
