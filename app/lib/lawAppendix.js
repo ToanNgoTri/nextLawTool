@@ -140,6 +140,10 @@ export function planAppendix(blocks) {
   }
 
   const kept = [];
+  // Mọi tiêu đề phụ lục THẤY trên trang (kể cả phụ lục biểu mẫu bị bỏ) + có biểu
+  // mẫu hay không -> findMissingAppendix biết phụ lục nào trang chưa đăng.
+  const seen = sections.map((s) => s.title).filter(Boolean);
+  const hadForms = sections.some((s) => s.forms > 0) || blocksHaveForm(blocks);
   for (const s of sections) {
     const onlyForms =
       FORM_SECTION_TITLE_RE.test(s.title) ||
@@ -148,8 +152,72 @@ export function planAppendix(blocks) {
     if (onlyForms) remove.push(...s.blocks);
     else kept.push({ blocks: s.blocks, titled: s.titled });
   }
-  return { sections: kept, remove };
+  return { sections: kept, remove, seen, hadForms };
 }
+
+function blocksHaveForm(blocks) {
+  return (blocks || []).some((b) => {
+    const head = cleanLines(b.text)[0];
+    return !!head && FORM_HEAD_RE.test(head);
+  });
+}
+
+// ─── Phụ lục bị thiếu ─────────────────────────────────────────────────────────
+// luatvietnam.vn hay đăng THÂN văn bản trước, phụ lục đăng sau vài ngày (vd
+// 62/2026/TT-BNNMT). Lúc đó trang không có khối phụ lục -> appendix rỗng, push
+// lên là mất phụ lục (và văn bản đã có trong Mongo nên lần quét sau bị bỏ qua).
+// Ở đây dò phụ lục mà NỘI DUNG nhắc tới của CHÍNH văn bản này, so với phụ lục
+// thấy trên trang (seen) + phụ lục đang có (appendix, kể cả user tự thêm).
+// Trả về danh sách tên phụ lục còn thiếu ([] = đủ).
+const ROMAN_OR_NUM = "([IVXLC]+|\\d+[a-zđ]?)";
+const REF_RE = new RegExp(`ph[ụu]\\s*l[ụu]c\\s+(?:số\\s+)?${ROMAN_OR_NUM}(?=[\\s.,;:)]|$)`, "giu");
+const TITLE_NUM_RE = new RegExp(`^\\s*ph[ụu]\\s*l[ụu]c\\s+(?:số\\s+)?${ROMAN_OR_NUM}`, "iu");
+// "kèm theo Thông tư này", "kèm theo Quyết định này"…
+const OWN_ATTACH_RE = /kèm theo\s+(thông tư|nghị định|quyết định|nghị quyết|chỉ thị|luật|pháp lệnh)(\s+liên tịch)?\s+này/iu;
+// tham chiếu phụ lục của văn bản KHÁC: "Phụ lục II Nghị định số 08/2022/NĐ-CP",
+// "Phụ lục I của Thông tư số 09/2026/TT-BCT"
+const OTHER_DOC_RE =
+  /(thông tư|nghị định|quyết định|nghị quyết|luật|pháp lệnh|văn bản hợp nhất)(\s+liên tịch)?\s+(số\s+)?\d+\/|\d+\/\d{4}\/[A-ZĐ]/iu;
+
+// isAmending: văn bản sửa đổi / bổ sung / bãi bỏ -> "Phụ lục 8" trần thường là
+// phụ lục của văn bản BỊ sửa, chỉ tính khi ghi rõ "kèm theo Thông tư này".
+export function findMissingAppendix(content, appendix, seen, hadForms, isAmending) {
+  // Phần trong ngoặc kép “…” là lời văn của văn bản bị sửa ("Thông tư này" trong
+  // đó là văn bản cũ) -> bỏ trước khi dò.
+  const text = String(content || "").replace(/“[^“”]*”/g, " ");
+  const titles = [
+    ...(seen || []),
+    ...(Array.isArray(appendix) ? appendix : []).map((a) => (a && a.title) || ""),
+  ];
+  const haveNums = new Set();
+  for (const t of titles) {
+    const m = String(t).match(TITLE_NUM_RE);
+    if (m) haveNums.add(m[1].toUpperCase());
+  }
+  const haveAny = titles.some((t) => String(t).trim()) || !!hadForms;
+
+  const wantNums = [];
+  let m;
+  REF_RE.lastIndex = 0;
+  while ((m = REF_RE.exec(text))) {
+    // phần còn lại của câu sau "Phụ lục X"
+    const tail = text.slice(m.index + m[0].length, m.index + m[0].length + 160).split(/[;\n]|\.\s/)[0];
+    const own = OWN_ATTACH_RE.test(tail);
+    if (!own && (isAmending || OTHER_DOC_RE.test(tail))) continue;
+    const num = m[1].toUpperCase();
+    if (!wantNums.includes(num)) wantNums.push(num);
+  }
+
+  const missing = wantNums.filter((n) => !haveNums.has(n)).map((n) => `Phụ lục ${n}`);
+  // Không đánh số ("Phụ lục ban hành kèm theo Thông tư này", "ban hành kèm theo
+  // Quyết định này Quy chế…") mà trang không có phụ lục / biểu mẫu nào.
+  if (!missing.length && !wantNums.length && !haveAny) {
+    const own = text.match(new RegExp(`[^\\n]{0,80}${OWN_ATTACH_RE.source}`, "iu"));
+    if (own && !/m[ẫa]u\s*s[ốo]/iu.test(own[0])) missing.push("Phụ lục / văn bản kèm theo");
+  }
+  return missing;
+}
+
 
 // texts: [[text khối 1, text khối 2…], …] theo plan.sections (đọc SAU khi thay bảng)
 export function buildAppendixSections(texts, sections) {
@@ -266,9 +334,34 @@ export function collectAppendixBlocksInPage() {
   const sign = Array.from(document.querySelectorAll(".docitem-9")).find(
     (el) => el.parentElement && el.parentElement.querySelector(".docitem-5, .docitem-11"),
   );
-  if (!sign) return [];
-  const children = Array.from(sign.parentElement.children);
-  const start = children.indexOf(sign);
+  let children;
+  let start;
+  if (sign) {
+    children = Array.from(sign.parentElement.children);
+    start = children.indexOf(sign);
+  } else {
+    // Trang không đánh class docitem-* (vd 74/2026/TT-BCT): cả thân văn bản +
+    // chữ ký nằm trong 1 div, mỗi phụ lục là 1 div riêng phía sau -> phụ lục bắt
+    // đầu từ khối (không phải khối đầu) có dòng đầu "PHỤ LỤC …".
+    const body =
+      document.querySelector('.the-document-body[data-role="content-body"]') ||
+      Array.from(document.querySelectorAll(".the-document-body")).find(
+        (el) => !el.classList.contains("doc-summary"),
+      );
+    if (!body) return [];
+    children = Array.from(body.children);
+    const first = children.findIndex((el, i) => {
+      if (i === 0) return false;
+      const head = (el.innerText || "")
+        .slice(0, 300)
+        .split(/\n/)
+        .map((l) => l.replace(/ /g, " ").trim())
+        .find(Boolean);
+      return !!head && /^ph[ụu]\s*l[ụu]c(?=[\s.:]|$)/iu.test(head);
+    });
+    if (first === -1) return [];
+    start = first - 1;
+  }
   return children.slice(start + 1).map((el, i) => {
     el.setAttribute("data-appx-idx", String(i));
     return {
@@ -289,9 +382,22 @@ export function applyAppendixPlanInPage(plan) {
   (plan.sections || []).forEach((s, k) => {
     s.blocks.forEach((i) => {
       const el = byIdx(i);
-      if (el) el.setAttribute("data-appx-sec", String(k));
+      if (!el) return;
+      el.setAttribute("data-appx-sec", String(k));
+      // Bảng dàn trang có quốc hiệu (đầu văn bản / bìa QCVN trong phụ lục): bỏ
+      // NGAY, trước extractContentTablesInPage — để tới readAppendixInPage thì
+      // bảng đã thành dòng bảng.
+      el.querySelectorAll("table").forEach((t) => {
+        if (/CỘNG HÒA XÃ HỘI CHỦ NGHĨA/i.test(t.innerText || "")) t.remove();
+      });
     });
   });
+}
+
+// Sau khi đã đọc phụ lục: xoá các khối vùng phụ lục khỏi DOM để route không đọc
+// lẫn vào content (trang không có docitem-* thì route lấy cả thân văn bản).
+export function removeAppendixBlocksInPage() {
+  document.querySelectorAll("[data-appx-idx]").forEach((el) => el.remove());
 }
 
 export function readAppendixInPage(count) {
@@ -315,7 +421,7 @@ export function readAppendixInPage(count) {
 }
 
 // ─── Gói cả luồng cho route scrape (puppeteer page) ────────────────────────────
-// Trả về { tables, appendix }. Phải gọi TRƯỚC khi route đọc innerText nội dung.
+// Trả về { tables, appendix, appendixSeen }. Phải gọi TRƯỚC khi route đọc innerText nội dung.
 export async function extractTablesAndAppendix(page) {
   const blocks = await page.evaluate(collectAppendixBlocksInPage);
   const plan = planAppendix(blocks);
@@ -323,5 +429,11 @@ export async function extractTablesAndAppendix(page) {
   // bảng: sau khi đã xoá biểu mẫu, để bảng của biểu mẫu không bị lấy
   const tables = await page.evaluate(extractContentTablesInPage);
   const texts = await page.evaluate(readAppendixInPage, plan.sections.length);
-  return { tables, appendix: buildAppendixSections(texts, plan.sections) };
+  await page.evaluate(removeAppendixBlocksInPage);
+  return {
+    tables,
+    appendix: buildAppendixSections(texts, plan.sections),
+    // tên mọi phụ lục thấy trên trang (kể cả biểu mẫu đã bỏ) -> findMissingAppendix
+    appendixSeen: { titles: plan.seen, hadForms: plan.hadForms },
+  };
 }

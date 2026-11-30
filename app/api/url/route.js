@@ -29,7 +29,7 @@ export async function GET(request) {
     // Phụ lục sau chữ ký (bỏ biểu mẫu) + bảng trong nội dung: thay bảng bằng các
     // dòng text có tiền tố, lấy cấu trúc riêng (lib/lawAppendix.js, lib/lawTables.js).
     // Phải chạy TRƯỚC khi đọc innerText bên dưới.
-    const { tables, appendix } = await extractTablesAndAppendix(page);
+    const { tables, appendix, appendixSeen } = await extractTablesAndAppendix(page);
 
     const r = await page.evaluate(async () => {
       let bg_phantich = document.querySelectorAll(".bg_phantich"); // loại bỏ phần tử khong cần thiết
@@ -191,7 +191,7 @@ export async function GET(request) {
     });
 
     await browser.close();
-    return { ...r, tables, appendix };
+    return { ...r, tables, appendix, appendixSeen };
   }
 
   let data = await eachRun(url);

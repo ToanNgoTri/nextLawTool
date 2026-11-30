@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from "react";
 // import {getValueinArea} from '../../public/asset/'
 import styles from "../page.module.css";
 import { useSearchParams } from "next/navigation";
-import { isAppendixKey } from "../lib/lawAppendix";
+import { isAppendixKey, findMissingAppendix } from "../lib/lawAppendix";
 import {
   addDaysToDate,
   getRoleSign,
@@ -38,6 +38,10 @@ export default function Page() {
   const [contentInputText, setContentInput] = useState("");
   const [tables, setTables] = useState([]); // bảng trong nội dung (lib/lawTables.js)
   const [appendix, setAppendix] = useState([]); // phụ lục sau chữ ký (lib/lawAppendix.js)
+  // tên mọi phụ lục thấy trên trang (kể cả biểu mẫu đã bỏ) — để dò phụ lục thiếu
+  const [appendixSeen, setAppendixSeen] = useState(null);
+  // phụ lục nội dung có nhắc mà trang chưa đăng (findMissingAppendix) -> chặn push
+  const [missingAppendix, setMissingAppendix] = useState([]);
   // sửa tại chỗ 1 phụ lục (tên / nội dung) — có hiệu lực khi convert lại
   const updateAppendix = (i, patch) =>
     setAppendix((list) => list.map((a, k) => (k === i ? { ...a, ...patch } : a)));
@@ -92,6 +96,8 @@ export default function Page() {
         setRoleSign(res.data.roleSign);
         setTables(res.data.tables || []);
         setAppendix(res.data.appendix || []);
+        setAppendixSeen(res.data.appendixSeen || null);
+        setMissingAppendix([]);
         setContentInput(res.data.content);
       }),
     );
@@ -284,6 +290,19 @@ export default function Page() {
     // data cuối cùng sẽ push (đã nối phụ lục)
     console.log("final data", finalData);
     setTextForMachine(finalData);
+
+    // luatvietnam.vn hay đăng phụ lục SAU thân văn bản vài ngày (vd
+    // 62/2026/TT-BNNMT): push lúc này là mất phụ lục, lần quét sau lại bị bỏ qua
+    // vì đã có -> báo + chặn ở handlePush.
+    setMissingAppendix(
+      findMissingAppendix(
+        contentInputText,
+        appendix,
+        appendixSeen && appendixSeen.titles,
+        appendixSeen && appendixSeen.hadForms,
+        /(sửa đổi|bổ sung|bãi bỏ|thay thế)/iu.test(lawDescriptionText || ""),
+      ),
+    );
   }
 
   async function handlePush() {
@@ -292,6 +311,16 @@ export default function Page() {
       alert("Chưa chuyển đổi nội dung");
       return;
     }
+    if (
+      missingAppendix.length &&
+      !confirm(
+        `Nội dung có nhắc ${missingAppendix.join(", ")} nhưng trang chưa đăng.
+
+` +
+          "Nên đợi luatvietnam.vn cập nhật rồi lấy lại (hoặc tự thêm phụ lục). Vẫn push (văn bản sẽ thiếu phụ lục)?",
+      )
+    )
+      return;
     setIsPushing(true);
     try {
       await Push(textForMachine, lawInfoPush, fullText, false, tables);
@@ -593,6 +622,13 @@ export default function Page() {
               Phụ lục / quy chế ({appendix.length}) — nối vào cuối nội dung khi
               convert. Sửa xong phải bấm convert lại.
             </p>
+            {missingAppendix.length > 0 && (
+              <p style={{ color: "#ff6b6b", fontWeight: "bold" }}>
+                ⚠ Thiếu {missingAppendix.join(", ")}: nội dung có nhắc nhưng trang
+                chưa đăng phụ lục. Đợi luatvietnam.vn cập nhật rồi lấy lại, hoặc tự
+                thêm phụ lục bên dưới.
+              </p>
+            )}
             <p style={{ color: "#26A69A" }}>
               Đã nối vào nội dung (lần Get Content gần nhất):{" "}
               {Array.isArray(textForMachine)
