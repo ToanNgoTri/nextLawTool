@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from "react";
 // import {getValueinArea} from '../../public/asset/'
 import styles from "../page.module.css";
 import { useSearchParams, useParams, usePathname } from "next/navigation";
+import { roleSignToText, textToRoleSign } from "../lib/roleSign";
 import {
   addDaysToDate,
   getRoleSign,
@@ -36,6 +37,8 @@ export default function Page() {
   const [lawDaySignText, setLawDaySign] = useState("");
   const [lawDescriptionText, setLawDescription] = useState("");
   const [roleSignText, setRoleSign] = useState("");
+  // chức vụ người ký ĐÃ TÁCH (lawInfo.roleSign), mỗi dòng 1 người — sửa được trước khi push
+  const [roleSignOutText, setRoleSignOut] = useState("");
   const [lawRelatedText, setLawRelated] = useState("");
   const [contentInputText, setContentInput] = useState("");
   const [tables, setTables] = useState([]); // bảng trong nội dung (lib/lawTables.js)
@@ -209,6 +212,7 @@ export default function Page() {
 
       // Chưa có trong DB => tiến hành đẩy dữ liệu
       setLawInfoPush(result.lawInfo);
+      setRoleSignOut(roleSignToText(result.lawInfo["roleSign"]));
 
       // Tự điền các ô hiển thị như /once
       setLawDescription(result.lawInfo["lawDescription"]);
@@ -312,7 +316,13 @@ export default function Page() {
     }
     setIsPushing(true);
     try {
-      await Push(textForMachine, lawInfoPush, fullText, true, tables);
+      await Push(
+        textForMachine,
+        { ...lawInfoPush, roleSign: textToRoleSign(roleSignOutText) },
+        fullText,
+        true,
+        tables,
+      );
     } catch (e) {
       beep();
       console.log(e);
@@ -334,6 +344,7 @@ export default function Page() {
         setLawDescription(res.data.lawDescription);
         setLawRelated(res.data.lawRelated);
         setRoleSign(res.data.roleSign);
+        setRoleSignOut("");
         receivedRef.current = true; // cho phép getInfo tự chạy 1 lần
         setTables(res.data.tables || []);
         setAppendix(res.data.appendix || []);
@@ -372,6 +383,7 @@ export default function Page() {
     setLawDaySign("");
     setLawDescription("");
     setRoleSign("");
+    setRoleSignOut("");
     setLawRelated("");
     setContentInput("");
     setTables([]);
@@ -543,12 +555,19 @@ export default function Page() {
             value={lawRelatedText}
             onChange={(e) => setLawRelated(e.target.value)}
           ></textarea>
-          <p>roleSign</p>
+          <p>roleSign (khối chữ ký gốc — đầu vào)</p>
           <textarea
             className={styles.input_area}
             id={styles.roleSign}
             value={roleSignText}
             onChange={(e) => setRoleSign(e.target.value)}
+          ></textarea>
+          <p>Chức vụ người ký (sau Get Infomation, mỗi dòng 1 người)</p>
+          <textarea
+            className={styles.input_area}
+            style={{ height: 60 }}
+            value={roleSignOutText}
+            onChange={(e) => setRoleSignOut(e.target.value)}
           ></textarea>
           <p>Content</p>
           <textarea
