@@ -1,7 +1,9 @@
 // app/lib/lawAppendix.js
 //
 // Lấy PHỤ LỤC / VĂN BẢN BAN HÀNH KÈM THEO (quy chế, quy định, danh mục…) nằm SAU
-// khối chữ ký "Nơi nhận" (docitem-9) — KHÔNG lấy biểu mẫu ("Mẫu số …").
+// khối chữ ký "Nơi nhận" (docitem-9) — KỂ CẢ biểu mẫu ("Mẫu số …"): từ 2026-12-03
+// giữ toàn văn biểu mẫu (trước đó bỏ, phụ lục chỉ gồm biểu mẫu như Phụ lục I
+// TT 54/2026/TT-BNNMT mất hẳn). Mỗi biểu mẫu là 1 đề mục "Mẫu số 01: TÊN MẪU".
 //
 // Cách lưu (khớp lawMachine + lawRNTool):
 //  - Mỗi phụ lục là 1 mục cấp cao NỐI VÀO CUỐI `content`:
@@ -13,9 +15,9 @@
 //
 // Luồng trong puppeteer (xem api/url):
 //  1. collectAppendixBlocksInPage  -> thông tin các khối sau docitem-9
-//  2. planAppendix (Node)          -> khối nào là phụ lục nào, khối nào bỏ (biểu mẫu)
+//  2. planAppendix (Node)          -> khối nào là phụ lục nào, khối nào bỏ (quốc hiệu)
 //  3. applyAppendixPlanInPage      -> xoá khối bị bỏ khỏi DOM, gắn số phụ lục
-//     (phải TRƯỚC extractContentTablesInPage để bảng của biểu mẫu không bị lấy)
+//     (phải TRƯỚC extractContentTablesInPage để bảng tiêu đề quốc hiệu không bị lấy)
 //  4. readAppendixInPage           -> text từng phụ lục (sau khi đã thay bảng)
 //  5. buildAppendixSections (Node) -> [{ title, text }]
 
@@ -32,12 +34,11 @@ const FORM_HEAD_RE = /^m[ẫa]u\s*s[ốo](?=[\s.:]|$)/iu; // "Mẫu số 01", "M
 const SECTION_HEAD_RE = /^ph[ụu]\s*l[ụu]c(?=[\s.:]|$)/iu; // "Phụ lục", "PHỤ LỤC II"
 // đề mục BÊN TRONG phụ lục (không mở phụ lục mới): "Phần I", "Chương II", "Mục 1"
 const INNER_HEAD_RE = /^(phần|chương|mục)\s+(thứ\s+\S+|[IVXLC]+|\d+)(?=[\s.:]|$)/iu;
-// phụ lục chỉ gồm biểu mẫu (vd "CÁC MẪU VĂN BẢN…", "DANH MỤC BIỂU MẪU…")
-const FORM_SECTION_TITLE_RE = /(biểu mẫu|các mẫu|mẫu văn bản)/iu;
 // dòng rác / quốc hiệu, tiêu ngữ (chỉ lấy NỘI DUNG phụ lục)
 const NOISE_LINE_RE =
-  /^(tải biểu mẫu|đang theo dõi|_+|-+|cộng hòa xã hội chủ nghĩa việt nam|độc lập\s*[-–—]\s*tự do\s*[-–—]\s*hạnh phúc)$/iu;
-const NATIONAL_TITLE_RE = /cộng hòa xã hội chủ nghĩa việt nam/iu;
+  /^(tải biểu mẫu|đang theo dõi|_+|-+|cộng\s+h(?:òa|oà)\s+xã\s+hội\s+chủ\s+nghĩa\s+việt\s+nam|độc lập\s*[-–—]\s*tự do\s*[-–—]\s*hạnh phúc)$/iu;
+// "HÒA" và "HOÀ" (dấu kiểu cũ) đều có thật — nhiều biểu mẫu TT 54/2026 ghi "CỘNG HOÀ"
+const NATIONAL_TITLE_RE = /cộng\s+h(?:òa|oà)\s+xã\s+hội\s+chủ\s+nghĩa\s+việt\s+nam/iu;
 
 function cleanLines(text) {
   return String(text || "")
@@ -76,30 +77,39 @@ export function splitAppendixTitle(text) {
 // Trả về { sections: [{ blocks: [idx…], titled }], remove: [idx…] }.
 //  - Mở phụ lục mới: "Phụ lục …", docitem-13 (tên văn bản kèm theo, vd "ĐỊNH MỨC
 //    CHI PHÍ … (Ban hành kèm theo …)"), docitem-1 không phải "Phần/Chương/Mục".
-//  - "Phần I", "Chương II"… là đề mục BÊN TRONG phụ lục đang mở.
-//  - Bỏ: quốc hiệu (docitem-8 / khối chỉ có "CỘNG HÒA XÃ HỘI…"), biểu mẫu.
+//  - "Phần I", "Chương II", "Mẫu số 01"… là đề mục BÊN TRONG phụ lục đang mở.
+//  - Bỏ: quốc hiệu (docitem-8 / khối chỉ có "CỘNG HÒA XÃ HỘI…").
+//  - Biểu mẫu GIỮ như nội dung phụ lục (đầu mẫu có quốc hiệu: bảng dàn trang bị
+//    bỏ ở applyAppendixPlanInPage/readAppendixInPage, còn lại toàn văn).
 export function planAppendix(blocks) {
   const sections = [];
   const remove = [];
   let cur = null;
-  let inForm = false;
+  const moSection = () => {
+    // nội dung sau chữ ký mà không có tên phụ lục (vd bắt đầu luôn bằng "Phần I" / "Mẫu số 01")
+    cur = { title: "", titled: false, blocks: [], forms: 0, body: 0, headHasBody: false };
+    sections.push(cur);
+  };
 
   for (const b of blocks || []) {
     const cls = b.cls || "";
     if (/\bdocitem-(8|9)\b/.test(cls)) continue; // quốc hiệu / nơi nhận
     const lines = cleanLines(b.text);
     if (!lines.length) continue;
-    // khối chỉ là đầu văn bản (cơ quan + quốc hiệu) không nằm trong docitem-8
-    if (NATIONAL_TITLE_RE.test(b.text) && lines.join(" ").length < 400) {
-      remove.push(b.idx);
-      continue;
-    }
     const head = lines[0];
 
+    // biểu mẫu: xét TRƯỚC khối quốc hiệu — khối "Mẫu số 01" ngắn có bảng
+    // cơ quan + quốc hiệu ở đầu, không được coi là khối đầu văn bản mà bỏ
     if (FORM_HEAD_RE.test(head)) {
-      // biểu mẫu: bỏ khối này + các khối sau nó cho tới tiêu đề kế tiếp
-      inForm = true;
-      if (cur) cur.forms++;
+      if (!cur) moSection();
+      cur.blocks.push(b.idx);
+      cur.forms++;
+      cur.body++;
+      continue;
+    }
+
+    // khối chỉ là đầu văn bản (cơ quan + quốc hiệu) không nằm trong docitem-8
+    if (NATIONAL_TITLE_RE.test(b.text) && lines.join(" ").length < 400) {
       remove.push(b.idx);
       continue;
     }
@@ -110,7 +120,6 @@ export function planAppendix(blocks) {
       /\bdocitem-13\b/.test(cls) ||
       (/\bdocitem-1\b/.test(cls) && !isInner);
     if (isHead) {
-      inForm = false;
       const { title, rest } = splitAppendixTitle(b.text);
       cur = {
         title,
@@ -125,31 +134,19 @@ export function planAppendix(blocks) {
       continue;
     }
 
-    if (inForm && !isInner) {
-      remove.push(b.idx);
-      continue;
-    }
-    inForm = false;
-    if (!cur) {
-      // nội dung sau chữ ký mà không có tên phụ lục (vd bắt đầu luôn bằng "Phần I")
-      cur = { title: "", titled: false, blocks: [], forms: 0, body: 0, headHasBody: false };
-      sections.push(cur);
-    }
+    if (!cur) moSection();
     cur.blocks.push(b.idx);
     cur.body++;
   }
 
   const kept = [];
-  // Mọi tiêu đề phụ lục THẤY trên trang (kể cả phụ lục biểu mẫu bị bỏ) + có biểu
-  // mẫu hay không -> findMissingAppendix biết phụ lục nào trang chưa đăng.
+  // Mọi tiêu đề phụ lục THẤY trên trang + có biểu mẫu hay không
+  // -> findMissingAppendix biết phụ lục nào trang chưa đăng.
   const seen = sections.map((s) => s.title).filter(Boolean);
   const hadForms = sections.some((s) => s.forms > 0) || blocksHaveForm(blocks);
   for (const s of sections) {
-    const onlyForms =
-      FORM_SECTION_TITLE_RE.test(s.title) ||
-      (s.forms > 0 && s.body === 0 && !s.headHasBody) ||
-      (s.body === 0 && !s.headHasBody);
-    if (onlyForms) remove.push(...s.blocks);
+    // chỉ bỏ phụ lục RỖNG (có tên mà không có nội dung nào)
+    if (s.body === 0 && !s.headHasBody) remove.push(...s.blocks);
     else kept.push({ blocks: s.blocks, titled: s.titled });
   }
   return { sections: kept, remove, seen, hadForms };
@@ -245,6 +242,9 @@ const HEADINGS = [
   { level: 1, label: "Phần", re: /^phần\s+(thứ\s+\S+|[IVXLC]+|\d+)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
   { level: 2, label: "Chương", re: /^chương\s+([IVXLC]+|\d+)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
   { level: 3, label: "Mục", re: /^mục\s+([IVXLC]+|\d+)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
+  // biểu mẫu: cấp dưới Mục (mẫu hay nằm trong Phần/Chương của phụ lục; trong mẫu
+  // hiếm khi có Phần/Chương/Mục). Tên mẫu là dòng HOA ngay sau ("ĐƠN ĐĂNG KÝ …").
+  { level: 4, label: "Mẫu số", re: /^m[ẫa]u\s*s[ốo]\s+(\d+[a-zđ]*(?:[.\-/]\d+[a-zđ]*)*)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
 ];
 const ARTICLE_RE = /^(Điều|Ðiều)\s+(\d+[a-zđ]*)(?=[\s.:]|$)[.:]?\s*(.*)$/iu;
 const TABLE_LINE_RE = /^[\u2063\u2064]/;
@@ -387,8 +387,13 @@ export function applyAppendixPlanInPage(plan) {
       // Bảng dàn trang có quốc hiệu (đầu văn bản / bìa QCVN trong phụ lục): bỏ
       // NGAY, trước extractContentTablesInPage — để tới readAppendixInPage thì
       // bảng đã thành dòng bảng.
+      // Chỉ bảng ĐẦU văn bản/biểu mẫu (ngắn, không lồng bảng); bảng dài có quốc
+      // hiệu là cả biểu mẫu dàn trong bảng (vd chứng chỉ Mẫu số 16 TT 54/2026).
       el.querySelectorAll("table").forEach((t) => {
-        if (/CỘNG HÒA XÃ HỘI CHỦ NGHĨA/i.test(t.innerText || "")) t.remove();
+        const tx = (t.innerText || "").replace(/\s+/g, " ").trim();
+        if (/CỘNG\s+H(?:ÒA|OÀ)\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA/iu.test(tx) && tx.length <= 300 && !t.querySelector("table")) {
+          t.remove();
+        }
       });
     });
   });
@@ -411,7 +416,10 @@ export function readAppendixInPage(count) {
         );
         // bảng dàn trang đầu văn bản (cơ quan + quốc hiệu): chỉ lấy NỘI DUNG
         el.querySelectorAll("table").forEach((t) => {
-          if (/CỘNG HÒA XÃ HỘI CHỦ NGHĨA/i.test(t.innerText || "")) t.remove();
+          const tx = (t.innerText || "").replace(/\s+/g, " ").trim();
+          if (/CỘNG\s+H(?:ÒA|OÀ)\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA/iu.test(tx) && tx.length <= 300 && !t.querySelector("table")) {
+            t.remove();
+          }
         });
         return el.innerText || "";
       }),
@@ -433,7 +441,7 @@ export async function extractTablesAndAppendix(page) {
   return {
     tables,
     appendix: buildAppendixSections(texts, plan.sections),
-    // tên mọi phụ lục thấy trên trang (kể cả biểu mẫu đã bỏ) -> findMissingAppendix
+    // tên mọi phụ lục thấy trên trang (cả phụ lục biểu mẫu) -> findMissingAppendix
     appendixSeen: { titles: plan.seen, hadForms: plan.hadForms },
   };
 }
