@@ -2,6 +2,7 @@ const puppeteer = require("puppeteer");
 import { NextResponse, Request } from "next/server";
 import { extractTablesAndAppendix } from "../../lib/lawAppendix";
 import { removeFootnotesInPage } from "../../lib/lawFootnotes";
+import { readUpdatingNoticeInPage } from "../../lib/lawUpdating";
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
@@ -26,7 +27,11 @@ export async function GET(request) {
     // bước đọc text (lib/lawFootnotes.js).
     await page.evaluate(removeFootnotesInPage);
 
-    // Phụ lục sau chữ ký (bỏ biểu mẫu) + bảng trong nội dung: thay bảng bằng các
+    // Văn bản luatvietnam.vn CHƯA làm xong -> once/page.js cảnh báo + hỏi lại khi
+    // Push (lib/lawUpdating.js). Đọc + xoá câu thông báo TRƯỚC khi đọc content.
+    const dangCapNhat = await page.evaluate(readUpdatingNoticeInPage);
+
+    // Phụ lục sau chữ ký (cả biểu mẫu) + bảng trong nội dung: thay bảng bằng các
     // dòng text có tiền tố, lấy cấu trúc riêng (lib/lawAppendix.js, lib/lawTables.js).
     // Phải chạy TRƯỚC khi đọc innerText bên dưới.
     const { tables, appendix, appendixSeen } = await extractTablesAndAppendix(page);
@@ -191,7 +196,7 @@ export async function GET(request) {
     });
 
     await browser.close();
-    return { ...r, tables, appendix, appendixSeen };
+    return { ...r, tables, appendix, appendixSeen, dangCapNhat };
   }
 
   let data = await eachRun(url);

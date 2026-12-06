@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from "react";
 import styles from "../page.module.css";
 import { useSearchParams } from "next/navigation";
 import { isAppendixKey, findMissingAppendix } from "../lib/lawAppendix";
+import { moTaDangCapNhat, xacNhanPushDangCapNhat } from "../lib/lawUpdating";
 import { roleSignToText, textToRoleSign } from "../lib/roleSign";
 import {
   addDaysToDate,
@@ -45,6 +46,9 @@ export default function Page() {
   const [appendixSeen, setAppendixSeen] = useState(null);
   // phụ lục nội dung có nhắc mà trang chưa đăng (findMissingAppendix) -> chặn push
   const [missingAppendix, setMissingAppendix] = useState([]);
+  // luatvietnam.vn chưa làm xong văn bản (api/url): { kieu: "word" | "noi-dung", thongBao } | null
+  const [dangCapNhat, setDangCapNhat] = useState(null);
+  const loiDangCapNhat = moTaDangCapNhat(dangCapNhat);
   // sửa tại chỗ 1 phụ lục (tên / nội dung) — có hiệu lực khi convert lại
   const updateAppendix = (i, patch) =>
     setAppendix((list) => list.map((a, k) => (k === i ? { ...a, ...patch } : a)));
@@ -102,6 +106,7 @@ export default function Page() {
         setAppendix(res.data.appendix || []);
         setAppendixSeen(res.data.appendixSeen || null);
         setMissingAppendix([]);
+        setDangCapNhat(res.data.dangCapNhat || null);
         setContentInput(res.data.content);
       }),
     );
@@ -316,6 +321,7 @@ export default function Page() {
       alert("Chưa chuyển đổi nội dung");
       return;
     }
+    if (!xacNhanPushDangCapNhat(dangCapNhat)) return;
     if (
       missingAppendix.length &&
       !confirm(
@@ -441,6 +447,20 @@ export default function Page() {
           onChange={(e) => setURL(e.target.value)}
         ></textarea>
       </div>
+      {dangCapNhat && (
+        <p
+          style={{
+            color: "#fff",
+            backgroundColor: "#b71c1c",
+            fontWeight: "bold",
+            padding: "6px 10px",
+            margin: "6px 0",
+          }}
+        >
+          ⚠ {loiDangCapNhat} Chưa push được — đợi luatvietnam.vn cập nhật xong rồi
+          Receive lại. (Trang ghi: “{dangCapNhat.thongBao}”)
+        </p>
+      )}
       <div
         id={styles.inner_container}
         style={{ display: "flex", flexDirection: "row", width: "77%" }}

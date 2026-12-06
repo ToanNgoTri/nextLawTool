@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import styles from "../page.module.css";
 import { useSearchParams, useParams, usePathname } from "next/navigation";
 import { roleSignToText, textToRoleSign } from "../lib/roleSign";
+import { moTaDangCapNhat, xacNhanPushDangCapNhat } from "../lib/lawUpdating";
 import {
   addDaysToDate,
   getRoleSign,
@@ -43,6 +44,8 @@ export default function Page() {
   const [contentInputText, setContentInput] = useState("");
   const [tables, setTables] = useState([]); // bảng trong nội dung (lib/lawTables.js)
   const [appendix, setAppendix] = useState([]); // phụ lục sau chữ ký (lib/lawAppendix.js)
+  // luatvietnam.vn chưa làm xong văn bản (api/AllURL, lib/lawUpdating.js) -> cảnh báo + hỏi khi Push
+  const [dangCapNhat, setDangCapNhat] = useState(null);
   // sửa tại chỗ 1 phụ lục (tên / nội dung) — có hiệu lực khi convert lại
   const updateAppendix = (i, patch) =>
     setAppendix((list) => list.map((a, k) => (k === i ? { ...a, ...patch } : a)));
@@ -314,6 +317,7 @@ export default function Page() {
       alert("Chưa chuyển đổi nội dung");
       return;
     }
+    if (!xacNhanPushDangCapNhat(dangCapNhat)) return;
     setIsPushing(true);
     try {
       await Push(
@@ -348,6 +352,8 @@ export default function Page() {
         receivedRef.current = true; // cho phép getInfo tự chạy 1 lần
         setTables(res.data.tables || []);
         setAppendix(res.data.appendix || []);
+        setDangCapNhat(res.data.dangCapNhat || null);
+        if (res.data.dangCapNhat) beep(); // quét lần lượt cả danh sách -> kêu để người dùng để ý
         setContentInput(res.data.content);
       }),
     );
@@ -486,6 +492,21 @@ export default function Page() {
           Redirect
         </a>
       </div>
+      {dangCapNhat && (
+        <p
+          style={{
+            color: "#fff",
+            backgroundColor: "#b71c1c",
+            fontWeight: "bold",
+            padding: "6px 10px",
+            margin: "6px 0",
+          }}
+        >
+          ⚠ {moTaDangCapNhat(dangCapNhat)} Chưa push được — bấm Next sang văn bản
+          khác, đợi luatvietnam.vn cập nhật xong rồi quét lại. (Trang ghi: “
+          {dangCapNhat.thongBao}”)
+        </p>
+      )}
       <div
         id={styles.inner_container}
         style={{ display: "flex", flexDirection: "row", width: "77%" }}
