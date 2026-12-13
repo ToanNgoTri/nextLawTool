@@ -244,6 +244,9 @@ const HEADINGS = [
   { level: 3, label: "Mục", re: /^mục\s+([IVXLC]+|\d+)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
   // biểu mẫu: cấp dưới Mục (mẫu hay nằm trong Phần/Chương của phụ lục; trong mẫu
   // hiếm khi có Phần/Chương/Mục). Tên mẫu là dòng HOA ngay sau ("ĐƠN ĐĂNG KÝ …").
+  // "QUY TRÌNH 01: GIÁM ĐỊNH …" (TT 184, 185/2026/TT-BCA): mỗi quy trình có Điều 1…
+  // riêng -> phải là đề mục, không thì Điều của mọi quy trình dàn phẳng lẫn nhau.
+  { level: 4, label: "Quy trình", re: /^quy\s+trình\s+(?:số\s+)?(\d+[a-zđ]*)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
   { level: 4, label: "Mẫu số", re: /^m[ẫa]u\s*s[ốo]\s+(\d+[a-zđ]*(?:[.\-/]\d+[a-zđ]*)*)(?=[\s.:]|$)[.:]?\s*(.*)$/iu },
 ];
 const ARTICLE_RE = /^(Điều|Ðiều)\s+(\d+[a-zđ]*)(?=[\s.:]|$)[.:]?\s*(.*)$/iu;
@@ -364,12 +367,26 @@ export function collectAppendixBlocksInPage() {
   }
   return children.slice(start + 1).map((el, i) => {
     el.setAttribute("data-appx-idx", String(i));
-    return {
-      idx: i,
-      cls: el.className || "",
-      text: (el.innerText || "").slice(0, 1500),
-      hasTable: !!el.querySelector("table"),
-    };
+    const cls = el.className || "";
+    // khối "Phụ lục đính kèm / Tải về" cuối trang: không phải nội dung
+    if (/\bdownload-files\b/.test(cls)) return { idx: i, cls, text: "", hasTable: false };
+    // Đầu khối phụ lục hay là nút "Tải biểu mẫu" + bảng (cơ quan | quốc hiệu) rồi
+    // mới tới "PHỤ LỤC I…" (vd 184, 185/2026/TT-BCA) -> xét dòng đầu trên text đã
+    // trừ bảng đó, không thì tiêu đề không được nhận ra (dồn mọi phụ lục vào 1)
+    // hoặc cả khối tiêu đề bị coi là khối quốc hiệu mà xoá.
+    const full = el.innerText || "";
+    let text = full;
+    let tables = 0;
+    el.querySelectorAll("table").forEach((t) => {
+      const tt = t.innerText || "";
+      const tx = tt.replace(/\s+/g, " ").trim();
+      if (/CỘNG\s+H(?:ÒA|OÀ)\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA/iu.test(tx) && tx.length <= 300 && !t.querySelector("table")) {
+        if (tt.trim()) text = text.replace(tt.trim(), "\n");
+      } else tables++;
+    });
+    // khối CHỈ có bảng quốc hiệu: giữ text gốc để planAppendix xoá như khối đầu văn bản
+    if (!text.replace(/tải biểu mẫu/giu, "").trim()) text = full;
+    return { idx: i, cls, text: text.slice(0, 1500), hasTable: tables > 0 };
   });
 }
 
